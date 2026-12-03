@@ -920,10 +920,14 @@ class BaseTerminalController: NSWindowController,
             window.title = computeTitle(
                 title: titleOverride,
                 bell: focusedSurface?.bell ?? false)
-            return
+        } else {
+            window.title = lastComputedTitle
         }
 
-        window.title = lastComputedTitle
+        // The tab strip on the key window shows titles for every tab in the
+        // tab group, so a rename of a background tab must refresh the visible
+        // Touch Bar too.
+        TouchBarController.refreshTabBar(for: window)
     }
 
     func pwdDidChange(to: URL?) {

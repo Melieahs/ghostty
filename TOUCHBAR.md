@@ -1,0 +1,176 @@
+# Native Touch Bar support for Ghostty on macOS
+
+This fork adds a native `NSTouchBar` to every Ghostty terminal window:
+
+- **New Window** — SF Symbol `macwindow.badge.plus`, runs Ghostty's existing
+  `new_window` action.
+- **New Tab** — SF Symbol `plus`, runs Ghostty's existing `new_tab` action.
+- **Tab list** — an `NSScrubber` listing every tab in the window's native
+  `NSWindowTabGroup`, with the real tab title and the system selection
+  outline. Tapping a tab selects it. The list scrolls horizontally when it
+  does not fit.
+
+Everything is built from stock AppKit controls (`NSTouchBar`,
+`NSCustomTouchBarItem`, `NSScrubber`, `NSButton`, `NSScrubberTextItemView`).
+There is no SwiftUI drawing, no custom artwork, and no simulated Touch Bar.
+The Zig core and libghostty are untouched.
+
+## Why this design
+
+macOS already has a native, window-scoped way to show tabs on the Touch Bar:
+`NSScrubber` inside `NSTouchBar`. Using it gives us, for free:
+
+- the system Touch Bar background, blur, and highlight feedback;
+- the system selection decoration (`outlineOverlay`);
+- free-mode finger scrolling with fade indicators at the edges;
+- correct behavior on Macs without a Touch Bar (AppKit simply never asks for
+  the bar).
+
+The tab list is read from `NSWindow.tabbedWindows`, which is AppKit's own
+native tab group. Ghostty already uses native window tabs for its macOS tabs,
+so no parallel tab model is introduced.
+
+## Files
+
+New module (`macos/Sources/Features/TouchBar/`):
+
+| File | Purpose |
+| --- | --- |
+| `TouchBarController.swift` | Owns one `NSTouchBar` per `TerminalController`, builds the two buttons, and keeps the strip in sync. |
+| `TouchBarTabStripView.swift` | Hosts the `NSScrubber`, implements the data source/delegate, and updates items in place. |
+| `TouchBarTabItemView.swift` | `NSScrubberTextItemView` subclass: title, truncation, dynamic width, semibold when selected. |
+
+Integration points (small, deliberate):
+
+| File | Change |
+| --- | --- |
+| `Features/Terminal/TerminalController.swift` | Creates the controller, attaches the bar in `windowDidLoad`, and refreshes on tab creation/closing/switching/reordering/key changes. |
+| `Features/Terminal/BaseTerminalController.swift` | Refreshes the group's bars when a window/tab title changes (covers renames). |
+
+No changes are made under `src/` for the feature itself. The one `src/` change
+in this branch (`src/build/MetallibStep.zig`) is an opt-in local build
+workaround for machines without Xcode; it is inert unless
+`GHOSTTY_PREBUILT_METALLIB` is set. See `macos/scripts/README.md`.
+
+## Lifecycle and refresh model
+
+- One `TouchBarController` per `TerminalController`, created lazily and
+  attached to the window in `windowDidLoad`. Separate windows therefore show
+  separate tab lists.
+- `refresh()` never replaces the `NSTouchBar` or its items. It only updates the
+  scrubber's items:
+  - same windows, different titles → item titles are updated in place;
+  - same windows, different selection → `selectedIndex` is updated and the
+    selected item is scrolled into view;
+  - windows added/removed/reordered → `reloadData()` once.
+- Refresh triggers: `relabelTabs()` (new tab, close, mouse reorder, key
+  change), `windowDidBecomeKey`, `windowDidBecomeMain`, `windowWillClose`
+  (next run loop), `move_tab` (next run loop), and title changes in
+  `BaseTerminalController.applyTitleToWindow()`.
+- The selected tab is read from `NSWindowTabGroup.selectedWindow`, so the
+  strip stays correct even while the app is inactive. The tab group is only
+  consulted when a window actually has more than one tab.
+
+## Behaviour
+
+- **New Window / New Tab** call the same `ghostty_surface_binding_action`
+  strings (`new_window`, `new_tab`) used by the menu bar and keybindings, so
+  Ghostty's window creation, tab placement, config inheritance and undo
+  behavior are preserved exactly.
+- **Tab switching** calls `makeKeyAndOrderFront` on the selected tab window,
+  the same path as clicking a native tab.
+- **Title** is `window.title`, i.e. the title Ghostty already computes for the
+  native tab bar, including bell markers and user title overrides.
+- **Overflow**: the scrubber is in free-scroll mode and shows AppKit's
+  additional-content indicators. With few tabs the strip stays at its fixed
+  width (500 pt) so adding/removing a tab never reflows the rest of the bar.
+- **Macs without a Touch Bar**: nothing is displayed and no behavior changes.
+
+## Building
+
+### Supported build (full Xcode)
+
+```bash
+zig build -Doptimize=ReleaseLocal
+```
+
+This produces `macos/build/ReleaseLocal/Ghostty.app` and uses Xcode for the
+Swift app, as upstream does.
+
+### Building on a machine with only Command Line Tools
+
+This fork was developed and verified on an Intel Mac with Command Line Tools
+only. `macos/scripts/build-without-xcode.sh` builds `libghostty` with Zig and
+compiles the Swift app with `swiftc`, reusing the nibs/assets from an
+installed official Ghostty. Requirements and caveats are documented in
+`macos/scripts/README.md`.
+
+### Testing Touch Bar behavior
+
+1. Launch the app and focus a terminal window.
+2. The Touch Bar shows: New Window, New Tab, a separator, then the tab strip.
+3. Create a tab with the Touch Bar button and with `Cmd+T`; both appear in the
+   strip immediately.
+4. Rename a tab (`prompt_tab_title`, the inline tab title editor, or
+   AppleScript's `name override`) and confirm the strip label changes.
+5. Close a tab and confirm it disappears; switch tabs and confirm the
+   selection moves.
+6. Open a second window and confirm each window has its own tab list.
+7. Drag a tab out to a new window, or use `move_tab`, and confirm the strips
+   follow the native order.
+
+Ghostty's AppleScript dictionary is convenient for scripted checks:
+
+```applescript
+tell application id "com.mitchellh.ghostty"
+    set t to new tab in window 1
+    set name override of t to "Build"
+    select tab (tab 2 of window 1)
+    close tab (tab 2 of window 1)
+end tell
+```
+
+## Verified on
+
+- MacBook Pro 16-inch 2019 (`MacBookPro16,1`), Intel, macOS 26.7.3.
+- Zig 0.17.0, Command Line Tools 26.6 (Swift 6.3.3), no full Xcode.
+- `NSTouchBar.isVisible == true` while a terminal window is key.
+- Tab strip count/titles/selection matched the native tab group through
+  creation, rename (including a background tab), close, reorder, and switching.
+- New Tab and New Window Touch Bar buttons created the expected native tab /
+  window through Ghostty's own actions.
+- Two windows with independent tab lists, each showing its own strip.
+
+## Known limitations
+
+- The strip has a fixed 500 pt width. This avoids layout churn while tabs are
+  added or removed; it does not grow beyond that and relies on scrubber
+  scrolling for long lists.
+- No Touch Bar customization palette (`customizationIdentifier` is not set).
+  The item set is intentionally fixed.
+- Touch Bar screenshots are not possible: macOS protects the Touch Bar
+  framebuffer, so `screencapture` returns black even when the bar is visible.
+  Verification during development used AppKit runtime introspection plus the
+  physical Touch Bar.
+- The app must be built for macOS 13.0+ (upstream minimum); the Touch Bar API
+  usage is macOS 10.12.2+.
+
+## Staying in sync with upstream
+
+The fork keeps all feature code in new files plus a handful of lines in two
+existing Swift files. To update:
+
+```bash
+git remote add upstream https://github.com/ghostty-org/ghostty.git
+git fetch upstream
+git rebase upstream/main
+```
+
+Expected conflicts are limited to `TerminalController.swift` and
+`BaseTerminalController.swift`, at the small integration points listed above.
+The `macos/Sources/Features/TouchBar/` directory is independent of upstream
+and normally rebases cleanly. After a rebase, rebuild and repeat the checklist
+in "Testing Touch Bar behavior".
+
+If upstream ever adds its own Touch Bar support, prefer replacing this
+module with upstream's implementation rather than merging the two.
