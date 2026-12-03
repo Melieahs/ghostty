@@ -39,6 +39,10 @@ New module (`macos/Sources/Features/TouchBar/`):
 | `TouchBarController.swift` | Owns one `NSTouchBar` per `TerminalController`, builds the two buttons, and keeps the strip in sync. |
 | `TouchBarTabStripView.swift` | Hosts the `NSScrubber`, implements the data source/delegate, and updates items in place. |
 | `TouchBarTabItemView.swift` | `NSScrubberTextItemView` subclass: title, truncation, dynamic width, semibold when selected. |
+| `ShortcutCommands/ShortcutCommand.swift` | `ShortcutCommand` value type and the persisted `ShortcutCommandStore`. |
+| `ShortcutCommands/ShortcutCommandsPopoverBar.swift` | The expanded popover bar: native close button, single-row scrolling command list, execution. |
+| `ShortcutCommands/ShortcutCommandsSettingsView.swift` | Management UI (list + editor, drag reorder). |
+| `ShortcutCommands/ShortcutCommandsWindowController.swift` | The "Touch Bar Commands" window. |
 
 Integration points (small, deliberate):
 
@@ -46,6 +50,7 @@ Integration points (small, deliberate):
 | --- | --- |
 | `Features/Terminal/TerminalController.swift` | Creates the controller, attaches the bar in `windowDidLoad`, and refreshes on tab creation/closing/switching/reordering/key changes. |
 | `Features/Terminal/BaseTerminalController.swift` | Refreshes the group's bars when a window/tab title changes (covers renames). |
+| `App/AppDelegate.swift` | Adds "Touch Bar Commands…" to the application menu. |
 
 No changes are made under `src/` for the feature itself. The one `src/` change
 in this branch (`src/build/MetallibStep.zig`) is an opt-in local build
@@ -86,6 +91,60 @@ workaround for machines without Xcode; it is inert unless
   width (500 pt) so adding/removing a tab never reflows the rest of the bar.
 - **Macs without a Touch Bar**: nothing is displayed and no behavior changes.
 
+## Shortcut command popover
+
+The rightmost item on the main Touch Bar is an `NSPopoverTouchBarItem`
+(SF Symbol `bolt.fill`). Tapping it expands the native Touch Bar popover to the
+left, with AppKit drawing the leading X close button (`showsCloseButton =
+true`). No close control is added on the trailing side.
+
+The popover content is one `NSScrubber` in a fixed 580x30 strip:
+
+- one compact item per configured command: SF Symbol + short title, centered;
+- one trailing "Add" item that opens the management window;
+- free horizontal scrolling with AppKit's additional-content indicators when
+  the commands do not fit. There is no grid, no wrap, no title bar, and no
+  second row.
+
+### Storage
+
+Commands are stored in their own JSON file, never in Ghostty's config:
+
+```
+~/Library/Application Support/<bundle id>/touchbar-commands.json
+```
+
+Each entry has `id`, `title`, `icon` (SF Symbol name), `command`,
+`workingDirectory` (optional) and `requiresConfirmation`. The store writes
+atomically, debounces rapid edits, and flushes on app termination.
+
+### Execution
+
+A command runs in the focused surface of the window that owns the popover; it
+never creates a shell, window or tab, and never targets another window:
+
+- the command text is sent with `ghostty_surface_text` (paste semantics, so
+  bracketed paste is handled by the shell), followed by a synthesized Enter
+  key event through `ghostty_surface_key`;
+- no synthetic keyboard events are posted through the OS event system;
+- the shell process, environment, history and current directory are preserved;
+- a configured working directory is applied inside a subshell
+  (`( cd -- 'dir' && command )`), so the interactive shell's own directory is
+  unchanged; the path is single-quoted with embedded quotes escaped;
+- interactive commands such as `htop` work because they run as the foreground
+  process of the existing shell;
+- `requiresConfirmation` shows a native `NSAlert` sheet with the exact command
+  before anything is sent;
+- the popover is dismissed before running (or before showing the alert).
+
+### Management UI
+
+"Touch Bar Commands…" in the application menu (and the "Add" item in the
+popover) opens a native SwiftUI window: a sidebar list with drag-to-reorder,
+and an editor with name, SF Symbol (with preview and a picker of common
+symbols), shell command, optional working directory (folder chooser), and a
+confirmation toggle. Edits are persisted immediately.
+
 ## Building
 
 ### Supported build (full Xcode)
@@ -106,6 +165,13 @@ installed official Ghostty. Requirements and caveats are documented in
 `macos/scripts/README.md`.
 
 ### Testing Touch Bar behavior
+
+Before testing, make sure macOS is showing app controls on the Touch Bar:
+System Settings → Keyboard → Touch Bar Settings → "Touch Bar shows" must be
+"App Controls" (not "Expanded Control Strip" or "F Keys"). App controls only
+appear while Ghostty is the frontmost application; click a Ghostty window
+first. The shortcut popover entry is the lightning-bolt button at the far
+right of the Ghostty Touch Bar.
 
 1. Launch the app and focus a terminal window.
 2. The Touch Bar shows: New Window, New Tab, a separator, then the tab strip.
@@ -140,6 +206,15 @@ end tell
 - New Tab and New Window Touch Bar buttons created the expected native tab /
   window through Ghostty's own actions.
 - Two windows with independent tab lists, each showing its own strip.
+- Shortcut popover: `NSPopoverTouchBarItem` with `showsCloseButton == true`,
+  four items (three commands plus Add), popover bar visible.
+- Executing commands typed into the focused surface: a plain command echoed its
+  marker, and a command with a custom working directory printed `/tmp` from a
+  subshell while the shell prompt stayed in `~`.
+- A command with `requiresConfirmation` showed the alert and did not run until
+  confirmed.
+- Command store unit test: add, rename, reorder, delete, save, reload, optional
+  fields preserved.
 
 ## Known limitations
 
@@ -148,6 +223,9 @@ end tell
   scrolling for long lists.
 - No Touch Bar customization palette (`customizationIdentifier` is not set).
   The item set is intentionally fixed.
+- The shortcut popover strip has a fixed width and scrolls; it does not page.
+- Multi-line commands are pasted as a block and then submitted with one Enter,
+  which is how a shell treats a pasted multi-line command.
 - Touch Bar screenshots are not possible: macOS protects the Touch Bar
   framebuffer, so `screencapture` returns black even when the bar is visible.
   Verification during development used AppKit runtime introspection plus the
