@@ -28,24 +28,35 @@ final class TouchBarController: NSObject {
         static let tabs = NSTouchBarItem.Identifier(
             "com.mitchellh.ghostty.touchbar.tabs"
         )
+        static let shortcuts = NSTouchBarItem.Identifier(
+            "com.mitchellh.ghostty.touchbar.shortcuts"
+        )
     }
 
     private weak var controller: TerminalController?
     private let touchBar = NSTouchBar()
     private let tabStrip = TouchBarTabStripView()
+    private var shortcutPopoverBar: ShortcutCommandsPopoverBar?
     private var isAttached = false
+
+    /// The terminal controller this bar belongs to. The shortcut popover uses
+    /// it to run commands in the focused surface of this exact window.
+    var terminalController: TerminalController? { controller }
 
     init(controller: TerminalController) {
         self.controller = controller
         super.init()
 
         touchBar.delegate = self
+        // The shortcuts popover is last, after the flexible space, so it
+        // sits at the right edge of the Touch Bar.
         touchBar.defaultItemIdentifiers = [
             Identifier.newWindow,
             Identifier.newTab,
             .fixedSpaceSmall,
             Identifier.tabs,
             .flexibleSpace,
+            Identifier.shortcuts,
         ]
 
         tabStrip.onSelect = { window in
@@ -165,6 +176,35 @@ extension TouchBarController: NSTouchBarDelegate {
             let item = NSCustomTouchBarItem(identifier: identifier)
             item.customizationLabel = "Tabs"
             item.view = tabStrip
+            return item
+
+        case Identifier.shortcuts:
+            guard let controller else { return nil }
+
+            let item = NSPopoverTouchBarItem(identifier: identifier)
+            item.customizationLabel = "Shortcut Commands"
+            item.collapsedRepresentationLabel = "Shortcut Commands"
+
+            // The popover entry must never be dropped when the bar is full;
+            // the tab strip is the item that should give up space.
+            item.visibilityPriority = .high
+
+            // AppKit draws the native X close button at the leading edge of
+            // the popover; never add a closing control on the trailing side.
+            item.showsCloseButton = true
+
+            let bar = ShortcutCommandsPopoverBar(
+                controller: controller,
+                popoverItem: item
+            )
+            item.popoverTouchBar = bar.touchBar
+            item.collapsedRepresentation = ShortcutCommandsPopoverBar
+                .makeCollapsedRepresentation(target: item)
+
+            // Keep the bar alive for as long as the item is in use. The
+            // NSTouchBar delegate creates this item once per window.
+            shortcutPopoverBar = bar
+
             return item
 
         default:

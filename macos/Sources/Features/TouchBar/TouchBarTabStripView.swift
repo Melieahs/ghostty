@@ -10,7 +10,7 @@ import AppKit
 final class TouchBarTabStripView: NSView {
     /// The fixed width of the strip. Keeping this constant means adding or
     /// removing a tab never changes the layout of the rest of the Touch Bar.
-    private static let preferredWidth: CGFloat = 500
+    private static let preferredWidth: CGFloat = 420
 
     /// The Touch Bar is 30 points tall on every MacBook Pro.
     private static let preferredHeight: CGFloat = 30

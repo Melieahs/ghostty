@@ -1032,6 +1032,45 @@ class AppDelegate: NSObject,
         ghostty.openConfig()
     }
 
+    @IBAction func openShortcutCommands(_ sender: Any?) {
+        ShortcutCommandsWindowController.shared.show()
+    }
+
+    /// Adds "Touch Bar Commands…" to the application menu.
+    ///
+    /// The main menu comes from MainMenu.xib, so this is added in code to
+    /// avoid touching the nib (which requires Xcode/ibtool to edit).
+    private func installShortcutCommandsMenuItem() {
+        guard let appMenu = NSApp.mainMenu?.items.first?.submenu else { return }
+        guard !appMenu.items.contains(where: { $0.action == #selector(openShortcutCommands(_:)) }) else {
+            return
+        }
+
+        let item = NSMenuItem(
+            title: "Touch Bar Commands…",
+            action: #selector(openShortcutCommands(_:)),
+            keyEquivalent: ""
+        )
+        item.target = self
+        item.image = NSImage(
+            systemSymbolName: "bolt.fill",
+            accessibilityDescription: nil
+        )
+
+        // Place it just above Quit, following the usual ordering of
+        // settings-related application menu items.
+        if let quit = menuQuit,
+           let index = appMenu.items.firstIndex(of: quit) {
+            if index > 0, appMenu.items[index - 1].isSeparatorItem {
+                appMenu.insertItem(item, at: index - 1)
+            } else {
+                appMenu.insertItem(item, at: index)
+            }
+        } else {
+            appMenu.addItem(item)
+        }
+    }
+
     @IBAction func reloadConfig(_ sender: Any?) {
         ghostty.reloadConfig()
     }
@@ -1213,6 +1252,8 @@ extension AppDelegate {
         self.menuTerminalInspector?.setImageIfDesired(systemSymbolName: "scope")
         self.menuReadonly?.setImageIfDesired(systemSymbolName: "eye.fill")
         self.menuSetAsDefaultTerminal?.setImageIfDesired(systemSymbolName: "star.fill")
+
+        installShortcutCommandsMenuItem()
         self.menuToggleFullScreen?.setImageIfDesired(systemSymbolName: "square.arrowtriangle.4.outward")
         self.menuToggleVisibility?.setImageIfDesired(systemSymbolName: "eye")
         self.menuZoomSplit?.setImageIfDesired(systemSymbolName: "arrow.up.left.and.arrow.down.right")
