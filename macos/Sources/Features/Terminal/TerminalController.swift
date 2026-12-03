@@ -46,6 +46,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     /// changes in the list.
     private var tabWindowsHash: Int = 0
 
+    /// The Touch Bar for this window. One controller per window keeps native
+    /// tab groups in different windows completely independent.
+    private(set) lazy var touchBarController = TouchBarController(controller: self)
+
     /// The initial window presentation is deferred by one runloop turn in a few places so
     /// AppKit can settle tab/window state first. Close actions must cancel it to avoid
     /// re-showing a tab/window that was already closed.
@@ -593,6 +597,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
     /// changes, when a window is closed, and when tabs are reordered
     /// with the mouse.
     func relabelTabs() {
+        // Keep the Touch Bar tab list in sync with the native tab group. This
+        // covers creation, closing, reordering, and switching.
+        touchBarController.refresh()
+
         // We only listen for frame changes if we have more than 1 window,
         // otherwise the accessory view doesn't matter.
         tabListenForFrame = window?.tabbedWindows?.count ?? 0 > 1
@@ -1115,6 +1123,10 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         super.windowDidLoad()
         guard let window else { return }
 
+        // Touch Bar support is attached per window. Macs without a Touch Bar
+        // simply never display it, so this is a no-op there.
+        touchBarController.attach(to: window)
+
         // I copy this because we may change the source in the future but also because
         // I regularly audit our codebase for "ghostty.config" access because generally
         // you shouldn't use it. Its safe in this case because for a new window we should
@@ -1253,6 +1265,12 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         cancelPendingInitialPresentation()
         self.relabelTabs()
 
+        // AppKit updates the tab group after this callback, so refresh the
+        // remaining selected tab on the next run loop turn.
+        DispatchQueue.main.async {
+            TouchBarController.refreshTabBar(for: NSApp.keyWindow)
+        }
+
         // If we remove a window, we reset the cascade point to the key window so that
         // the next window cascade's from that one.
         if let focusedWindow = NSApplication.shared.keyWindow {
@@ -1287,6 +1305,7 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         super.windowDidBecomeKey(notification)
         self.relabelTabs()
         self.fixTabBar()
+        self.touchBarController.refresh()
     }
 
     override func windowDidMove(_ notification: Notification) {
@@ -1319,6 +1338,9 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
 
         // Remember our last main
         Self.lastMain = self
+
+        // The main window is the one whose Touch Bar is visible.
+        self.touchBarController.refresh()
     }
 
     // Called when the window will be encoded. We handle the data encoding here in the
@@ -1567,6 +1589,15 @@ class TerminalController: BaseTerminalController, TabGroupCloseCoordinator.Contr
         guard let target = notification.object as? Ghostty.SurfaceView else { return }
         guard target == self.focusedSurface else { return }
         guard let window = self.window else { return }
+
+        // Tab order feeds the Touch Bar strip, and this path has several
+        // early returns. Refresh on the next run loop turn so AppKit has
+        // finished updating the tab group order.
+        defer {
+            DispatchQueue.main.async { [weak self] in
+                self?.touchBarController.refresh()
+            }
+        }
 
         // Get the move action
         guard let action = notification.userInfo?[Notification.Name.GhosttyMoveTabKey] as? Ghostty.Action.MoveTab else { return }
