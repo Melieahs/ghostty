@@ -58,6 +58,9 @@ Result: `macos/build/Local/Ghostty.app` (ad-hoc signed).
 
 ## Notes
 
+- Use `-Doptimize=ReleaseFast` for a usable build. Debug builds of
+  libghostty show the in-app "You're running a debug build" warning and are
+  intentionally much slower.
 - `-Dxcframework-target=native` is required on this machine: the default
   universal build also compiles an arm64 slice, which is slow and useless on
   an Intel host.
