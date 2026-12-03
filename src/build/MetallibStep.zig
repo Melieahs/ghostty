@@ -26,12 +26,27 @@ pub fn create(b: *std.Build, opts: Options) ?*MetallibStep {
         .macos => "macosx",
         else => return null,
     };
+
     const platform_version_arg = switch (opts.target.result.os.tag) {
         .macos => "-mmacos-version-min",
         else => null,
     };
 
     const self = b.allocator.create(MetallibStep) catch @panic("OOM");
+
+    // LOCAL BUILD WORKAROUND (Ghostty Touch Bar fork): building the macOS
+    // app on a machine with Command Line Tools but no full Xcode has no
+    // `metal` compiler. When this environment variable points at a
+    // prebuilt .metallib, use it instead of invoking xcrun.
+    if (b.graph.environ_map.get("GHOSTTY_PREBUILT_METALLIB")) |prebuilt| {
+        const install = b.addInstallFileWithDir(
+            .{ .cwd_relative = prebuilt },
+            .{ .custom = "lib" },
+            b.fmt("{s}.metallib", .{opts.name}),
+        );
+        self.* = .{ .step = &install.step, .output = install.source };
+        return self;
+    }
 
     const min_version = if (opts.target.query.os_version_min) |v|
         b.fmt("{f}", .{v.semver})
