@@ -1,0 +1,134 @@
+name: Build macOS app
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*-touchbar"
+
+concurrency:
+  group: build-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Ghostty ${{ github.ref_name }} (x86_64)
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      VERSION: 1.4.1-touchbar
+      ZIG_VERSION: 0.17.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select Xcode 26
+        run: |
+          set -euo pipefail
+          for candidate in 26.3 26.2 26.1.1 26.0.1; do
+            if [ -d "/Applications/Xcode_${candidate}.app" ]; then
+              sudo xcode-select -s "/Applications/Xcode_${candidate}.app"
+              break
+            fi
+          done
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+
+      - name: Install Zig
+        run: |
+          set -euo pipefail
+          curl -fL -o /tmp/zig.tar.xz \
+            "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-macos-${ZIG_VERSION}.tar.xz"
+          sudo rm -rf /opt/zig
+          sudo tar -xJf /tmp/zig.tar.xz -C /opt
+          sudo mv "/opt/zig-x86_64-macos-${ZIG_VERSION}" /opt/zig
+          echo "/opt/zig" >> "$GITHUB_PATH"
+          /opt/zig/zig version
+
+      - name: Install gettext (msgfmt for translations)
+        run: |
+          brew list gettext >/dev/null 2>&1 || brew install gettext
+          echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
+
+      - name: Build libghostty and GhosttyKit
+        env:
+          ZIG_GLOBAL_CACHE_DIR: ${{ runner.temp }}/zig-global-cache
+          ZIG_LOCAL_CACHE_DIR: ${{ runner.temp }}/zig-local-cache
+        run: |
+          zig build \
+            -Doptimize=ReleaseFast \
+            -Demit-macos-app=false \
+            -Demit-xcframework=true \
+            -Dversion-string="${VERSION}"
+
+      - name: Build Ghostty.app
+        run: |
+          cd macos
+          xcodebuild \
+            -project Ghostty.xcodeproj \
+            -target Ghostty \
+            -configuration ReleaseLocal \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Add build metadata
+        run: |
+          set -euo pipefail
+          APP="macos/build/ReleaseLocal/Ghostty.app"
+          PLIST="$APP/Contents/Info.plist"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${GITHUB_RUN_NUMBER}" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :GhosttyCommit $(git rev-parse --short HEAD)" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :GhosttyBuild touchbar-ci" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST"
+
+      - name: Codesign (ad-hoc)
+        run: |
+          set -euo pipefail
+          APP="macos/build/ReleaseLocal/Ghostty.app"
+          codesign --force --deep --sign - \
+            --options runtime \
+            --entitlements macos/GhosttyReleaseLocal.entitlements \
+            "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          APP="macos/build/ReleaseLocal/Ghostty.app"
+          ZIP="Ghostty-${VERSION}-macos-x86_64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+          shasum -a 256 "$ZIP" | tee "${ZIP}.sha256"
+          ls -lh "$ZIP"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ghostty-${{ env.VERSION }}-macos-x86_64
+          path: |
+            Ghostty-*.zip
+            Ghostty-*.zip.sha256
+          if-no-files-found: error
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            Ghostty-*.zip
+            Ghostty-*.zip.sha256
+          generate_release_notes: true
+
+      - name: Summary
+        run: |
+          echo "### Ghostty ${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Bundle: `Ghostty-${VERSION}-macos-x86_64.zip`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commit: `$(git rev-parse --short HEAD)`" >> "$GITHUB_STEP_SUMMARY"
