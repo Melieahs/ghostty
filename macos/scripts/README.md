@@ -1,5 +1,10 @@
 # Building Ghostty.app without Xcode
 
+> **This is no longer the primary build path.** The app is built by
+> `.github/workflows/build-macos.yml` on a `macos-15-intel` runner; see
+> `TOUCHBAR.md` → Building. The script below remains useful for quick local
+> verification on a machine without a full Xcode install.
+
 This directory contains a local-only build path used to verify the Touch Bar
 work on a machine that has Command Line Tools but not a full Xcode install.
 The supported build remains upstream's `zig build` with Xcode.

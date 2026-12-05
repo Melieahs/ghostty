@@ -147,7 +147,39 @@ confirmation toggle. Edits are persisted immediately.
 
 ## Building
 
-### Supported build (full Xcode)
+### GitHub Actions (recommended)
+
+The app is built by [`.github/workflows/build-macos.yml`](.github/workflows/build-macos.yml)
+on a `macos-15-intel` runner with Xcode 26 and Zig 0.17.0. Start it from the
+Actions tab (`workflow_dispatch`), or push a tag matching `v*-touchbar`:
+
+```bash
+git tag v1.4.1-touchbar
+git push fork v1.4.1-touchbar
+```
+
+The artifact (and, for tags, the release asset) is
+`Ghostty-1.4.1-touchbar-macos-x86_64.zip`. The app inside is `Ghostty.app`
+with display name `Ghostty` and bundle identifier
+`com.mitchellh.ghostty.touchbar`, so it can be installed alongside upstream
+Ghostty. The fork version is the upstream version plus a `-touchbar` suffix;
+the workflow sets it in the `VERSION` environment variable at the top of the
+file.
+
+To install a downloaded artifact:
+
+```bash
+ditto -xk Ghostty-1.4.1-touchbar-macos-x86_64.zip /tmp
+rm -rf ~/Applications/Ghostty.app
+mv /tmp/Ghostty.app ~/Applications/
+xattr -dr com.apple.quarantine ~/Applications/Ghostty.app
+open ~/Applications/Ghostty.app
+```
+
+The build is ad-hoc signed, not notarized; the `xattr` line above clears the
+download quarantine flag.
+
+### Local build (full Xcode)
 
 ```bash
 zig build -Doptimize=ReleaseLocal
@@ -249,7 +281,14 @@ After rebuilding and re-running the checklist below:
 
 ```bash
 git push --force-with-lease fork feature/macos-touchbar
+git checkout main
+git merge --ff-only feature/macos-touchbar
+git push fork main
 ```
+
+When the upstream version changes, also update `VERSION` in
+`.github/workflows/build-macos.yml` (for example `1.4.2-touchbar`) and the
+matching file names in this document; the app display name stays `Ghostty`.
 
 Last verified: rebased onto `980756549` on 2026-12-05. Upstream renamed the
 static library to `libghostty-internal.a`; `build-without-xcode.sh` now accepts
