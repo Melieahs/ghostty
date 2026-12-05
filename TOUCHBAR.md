@@ -239,10 +239,21 @@ The fork keeps all feature code in new files plus a handful of lines in two
 existing Swift files. To update:
 
 ```bash
-git remote add upstream https://github.com/ghostty-org/ghostty.git
-git fetch upstream
-git rebase upstream/main
+# This clone uses origin = ghostty-org/ghostty (upstream),
+# fork = Melieahs/ghostty. Add whichever remote is missing.
+git fetch origin
+git rebase origin/main
 ```
+
+After rebuilding and re-running the checklist below:
+
+```bash
+git push --force-with-lease fork feature/macos-touchbar
+```
+
+Last verified: rebased onto `980756549` on 2026-12-05. Upstream renamed the
+static library to `libghostty-internal.a`; `build-without-xcode.sh` now accepts
+either that name or the old `libghostty.a`.
 
 Expected conflicts are limited to `TerminalController.swift` and
 `BaseTerminalController.swift`, at the small integration points listed above.
