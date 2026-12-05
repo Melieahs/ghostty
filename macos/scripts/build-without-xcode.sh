@@ -60,6 +60,10 @@ fi
 XCFFRAMEWORK="$MACOS/GhosttyKit.xcframework"
 HEADERS="$XCFFRAMEWORK/macos-$ARCH/Headers"
 STATICLIB="$XCFFRAMEWORK/macos-$ARCH/libghostty.a"
+# Upstream renamed the static library; accept either name.
+if [[ ! -f "$STATICLIB" && -f "$XCFFRAMEWORK/macos-$ARCH/libghostty-internal.a" ]]; then
+    STATICLIB="$XCFFRAMEWORK/macos-$ARCH/libghostty-internal.a"
+fi
 
 if [[ ! -f "$STATICLIB" ]]; then
     echo "error: missing $STATICLIB" >&2
