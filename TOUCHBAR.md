@@ -232,6 +232,8 @@ end tell
 
 - MacBook Pro 16-inch 2019 (`MacBookPro16,1`), Intel, macOS 26.7.3.
 - Zig 0.17.0, Command Line Tools 26.6 (Swift 6.3.3), no full Xcode.
+- CI rebuild after the 2026-12-10 rebase: `macos-15-intel`, Xcode 26.3,
+  Zig 0.17.0 (run `48546456766`, 31m07s).
 - `NSTouchBar.isVisible == true` while a terminal window is key.
 - Tab strip count/titles/selection matched the native tab group through
   creation, rename (including a background tab), close, reorder, and switching.
@@ -290,12 +292,14 @@ When the upstream version changes, also update `VERSION` in
 `.github/workflows/build-macos.yml` (for example `1.4.2-touchbar`) and the
 matching file names in this document; the app display name stays `Ghostty`.
 
-Last verified: rebased onto `980756549` on 2026-12-05. Upstream renamed the
-static library to `libghostty-internal.a`; `build-without-xcode.sh` now accepts
-either that name or the old `libghostty.a`.
+Last verified: rebased onto `2f1c682bc` (2026-12-09) on 2026-12-10, with no
+conflicts and a clean CI rebuild. Upstream renamed the static library to
+`libghostty-internal.a`; `build-without-xcode.sh` now accepts either that name
+or the old `libghostty.a`.
 
-Expected conflicts are limited to `TerminalController.swift` and
-`BaseTerminalController.swift`, at the small integration points listed above.
+Expected conflicts are limited to `TerminalController.swift`,
+`BaseTerminalController.swift` and `AppDelegate.swift`, at the small
+integration points listed above.
 The `macos/Sources/Features/TouchBar/` directory is independent of upstream
 and normally rebases cleanly. After a rebase, rebuild and repeat the checklist
 in "Testing Touch Bar behavior".
